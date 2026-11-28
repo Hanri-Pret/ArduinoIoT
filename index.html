@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>R4 Remote</title>
+<!-- MQTT over WebSockets client. Pinned version. -->
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<style>
+  :root {
+    --bg: #0f1115; --card: #181b22; --line: #262a33; --text: #e8eaef; --muted: #8a909c;
+    --on: #2fbf71; --off: #3a3f4b; --warn: #e0a43a; --bad: #e05a4f; --accent: #5b8def;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f4f5f7; --card: #fff; --line: #e3e5ea; --text: #15171c; --muted: #6b7180; --off: #d5d8de; }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+    max-width: 480px; margin-inline: auto;
+  }
+  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+  h1 { font-size: 20px; margin: 0; }
+  .pills { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .pill { font-size: 12px; padding: 4px 10px; border-radius: 99px; background: var(--card); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .pill::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); margin-right: 6px; vertical-align: 1px; }
+  .pill.ok::before { background: var(--on); } .pill.wait::before { background: var(--warn); } .pill.bad::before { background: var(--bad); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px; margin-bottom: 14px; }
+  .power {
+    width: 100%; aspect-ratio: 1.6; border: none; border-radius: 16px; cursor: pointer;
+    background: var(--off); color: var(--text); font-size: 28px; font-weight: 600; letter-spacing: .5px;
+    transition: background .2s, transform .08s; -webkit-tap-highlight-color: transparent;
+  }
+  .power.on { background: var(--on); color: #fff; }
+  .power:active { transform: scale(.98); }
+  .power:disabled { opacity: .45; cursor: default; }
+  .power small { display: block; font-size: 13px; font-weight: 400; opacity: .8; margin-top: 6px; }
+  .row { display: flex; gap: 10px; margin-top: 12px; }
+  .row button { flex: 1; }
+  button.sec { padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: transparent; color: var(--text); font-size: 15px; cursor: pointer; }
+  button.sec:disabled { opacity: .45; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .stat .k { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
+  .stat .v { font-size: 22px; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; margin-top: 6px; overflow: hidden; }
+  .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
+  input { width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 16px; }
+  .two { display: grid; grid-template-columns: 2fr 1fr; gap: 10px; }
+  .primary { width: 100%; margin-top: 16px; padding: 13px; border: none; border-radius: 12px; background: var(--accent); color: #fff; font-size: 16px; font-weight: 600; cursor: pointer; }
+  .note { font-size: 12px; color: var(--muted); margin-top: 10px; }
+  #log { font: 12px/1.5 ui-monospace, Menlo, monospace; color: var(--muted); max-height: 140px; overflow: auto; white-space: pre-wrap; margin-top: 8px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1 id="title">R4 Remote</h1>
+  <div class="pills">
+    <span class="pill" id="brokerPill">Broker</span>
+    <span class="pill" id="devicePill">Device</span>
+  </div>
+</header>
+
+<div class="card">
+  <button class="power" id="power" disabled>—<small>Not connected</small></button>
+  <div class="row">
+    <button class="sec" id="btnOn" disabled>On</button>
+    <button class="sec" id="btnOff" disabled>Off</button>
+    <button class="sec" id="btnRefresh" disabled>Refresh</button>
+  </div>
+</div>
+
+<div class="card stats">
+  <div class="stat"><div class="k">Sensor (A0)</div><div class="v" id="sensor">—</div><div class="bar"><div id="sensorBar"></div></div></div>
+  <div class="stat"><div class="k">WiFi signal</div><div class="v" id="rssi">—</div></div>
+  <div class="stat"><div class="k">Uptime</div><div class="v" id="uptime">—</div></div>
+  <div class="stat"><div class="k">Last update</div><div class="v" id="seen">—</div></div>
+</div>
+
+<div class="card">
+  <details id="settings">
+    <summary>Connection settings</summary>
+    <label for="host">Broker address (EMQX deployment address)</label>
+    <input id="host" placeholder="xxxxxxxx.ala.eu-central-1.emqxsl.com" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <div class="two">
+      <div><label for="path">WebSocket path</label><input id="path" value="/mqtt" autocapitalize="off"></div>
+      <div><label for="port">Port</label><input id="port" value="8084" inputmode="numeric"></div>
+    </div>
+    <label for="user">Username (phone credential)</label>
+    <input id="user" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <label for="pass">Password</label>
+    <input id="pass" type="password">
+    <label for="dev">Device ID (same as DEVICE_ID in the sketch)</label>
+    <input id="dev" value="r4-01" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <button class="primary" id="save">Save &amp; connect</button>
+    <p class="note">Settings are stored only on this phone (browser storage). They are not in the page file, so the page itself is safe to host publicly.</p>
+    <div id="log"></div>
+  </details>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const KEY = "r4remote.settings";
+  const fields = ["host", "port", "path", "user", "pass", "dev"];
+
+  let client = null;
+  let state = null;          // last JSON from the board
+  let deviceStatus = "unknown";
+  let lastSeen = 0;
+  let pending = false;
+
+  // ---------- settings ----------
+  function loadSettings() {
+    try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch { return null; }
+  }
+  function saveSettings(s) {
+    try { localStorage.setItem(KEY, JSON.stringify(s)); } catch {}
+  }
+  function readForm() {
+    const s = {};
+    fields.forEach(f => s[f] = $(f).value.trim());
+    s.host = s.host.replace(/^\w+:\/\//, "").replace(/[:/].*$/, "");  // tolerate pasted URLs
+    if (!s.path.startsWith("/")) s.path = "/" + s.path;
+    return s;
+  }
+  function fillForm(s) { fields.forEach(f => { if (s && s[f] != null) $(f).value = s[f]; }); }
+
+  function log(msg) {
+    const el = $("log");
+    const t = new Date().toLocaleTimeString();
+    el.textContent = `${t}  ${msg}\n` + el.textContent.slice(0, 3000);
+  }
+
+  // ---------- topics ----------
+  const topics = dev => ({
+    cmd: `home/${dev}/cmd`, state: `home/${dev}/state`, status: `home/${dev}/status`
+  });
+  let T = topics("r4-01");
+
+  // ---------- UI ----------
+  function setPill(el, cls, text) { el.className = "pill " + cls; el.textContent = text; }
+
+  function fmtUptime(s) {
+    if (s == null) return "—";
+    const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+    return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m ${s % 60}s`;
+  }
+  function fmtAgo(ms) {
+    if (!ms) return "—";
+    const s = Math.round((Date.now() - ms) / 1000);
+    return s < 5 ? "now" : s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)}m ago` : `${Math.floor(s / 3600)}h ago`;
+  }
+  function rssiText(r) {
+    if (r == null) return "—";
+    const q = r >= -55 ? "great" : r >= -67 ? "good" : r >= -75 ? "fair" : "weak";
+    return `${r} <span style="font-size:13px;color:var(--muted)">dBm · ${q}</span>`;
+  }
+
+  function render() {
+    const brokerUp = client && client.connected;
+    const devUp = brokerUp && deviceStatus === "online";
+    const canSend = devUp;
+
+    setPill($("brokerPill"), brokerUp ? "ok" : client ? "wait" : "bad",
+            brokerUp ? "Broker" : client ? "Connecting…" : "Not set up");
+    setPill($("devicePill"), devUp ? "ok" : deviceStatus === "offline" ? "bad" : "wait",
+            devUp ? "Device online" : deviceStatus === "offline" ? "Device offline" : "Device ?");
+
+    const p = $("power");
+    const on = state && state.on;
+    p.disabled = !canSend;
+    p.classList.toggle("on", !!on && devUp);
+    p.innerHTML = state == null
+      ? `—<small>${brokerUp ? "Waiting for device" : "Not connected"}</small>`
+      : `${on ? "ON" : "OFF"}<small>${pending ? "Sending…" : devUp ? "Tap to toggle" : "Device offline · last known state"}</small>`;
+    ["btnOn", "btnOff", "btnRefresh"].forEach(id => $(id).disabled = !canSend);
+
+    $("sensor").textContent = state ? state.sensor : "—";
+    $("sensorBar").style.width = state ? `${Math.min(100, state.sensor / 1023 * 100)}%` : "0";
+    $("rssi").innerHTML = rssiText(state && state.rssi);
+    $("uptime").textContent = fmtUptime(state && state.uptime);
+    $("seen").textContent = fmtAgo(lastSeen);
+  }
+  setInterval(render, 1000);
+
+  // ---------- MQTT ----------
+  function connect(s) {
+    if (client) { client.end(true); client = null; }
+    state = null; deviceStatus = "unknown"; lastSeen = 0;
+    T = topics(s.dev);
+    $("title").textContent = s.dev;
+
+    if (!s.host || !s.user) { render(); return; }
+    if (typeof mqtt === "undefined") { log("Could not load the MQTT library (no internet?)"); return; }
+
+    const url = `wss://${s.host}:${s.port || 8084}${s.path || "/mqtt"}`;
+    log(`Connecting to ${url}`);
+    client = mqtt.connect(url, {
+      username: s.user, password: s.pass,
+      clientId: "phone-" + Math.random().toString(16).slice(2, 10),
+      clean: true, keepalive: 30, reconnectPeriod: 3000, connectTimeout: 10000,
+    });
+
+    client.on("connect", () => {
+      log("Broker connected");
+      client.subscribe([T.state, T.status], { qos: 1 }, err => {
+        if (err) log("Subscribe failed: " + err.message);
+      });
+      render();
+    });
+    client.on("reconnect", () => { log("Reconnecting…"); render(); });
+    client.on("close", render);
+    client.on("offline", render);
+    client.on("error", err => {
+      log("Error: " + err.message);
+      if (/not authori[sz]ed|bad user/i.test(err.message)) log("Check username/password and the credential's permissions.");
+      render();
+    });
+    client.on("message", (topic, payload) => {
+      const text = payload.toString();
+      if (topic === T.status) {
+        deviceStatus = text;
+        log(`Device ${text}`);
+      } else if (topic === T.state) {
+        try { state = JSON.parse(text); lastSeen = Date.now(); pending = false; }
+        catch { log("Bad state message: " + text); }
+      }
+      render();
+    });
+    render();
+  }
+
+  function send(cmd) {
+    if (!client || !client.connected) return;
+    pending = cmd !== "STATE";
+    client.publish(T.cmd, cmd, { qos: 1 });
+    if (navigator.vibrate) navigator.vibrate(15);
+    render();
+    setTimeout(() => { if (pending) { pending = false; log("No reply from device"); render(); } }, 5000);
+  }
+
+  $("power").onclick = () => send("TOGGLE");
+  $("btnOn").onclick = () => send("ON");
+  $("btnOff").onclick = () => send("OFF");
+  $("btnRefresh").onclick = () => send("STATE");
+  $("save").onclick = () => {
+    const s = readForm(); fillForm(s); saveSettings(s);
+    $("settings").open = false;
+    connect(s);
+  };
+
+  // Reconnect quickly when the phone wakes the page up again
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && client && !client.connected) client.reconnect();
+  });
+
+  // ---------- start ----------
+  const saved = loadSettings();
+  if (saved) { fillForm(saved); connect(saved); }
+  else { $("settings").open = true; render(); }
+})();
+</script>
+</body>
+</html>
